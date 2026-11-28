@@ -135,7 +135,24 @@ export class Worker {
     c=await this.ensure();
    }
   }
-  try{return await c.request('tools/call',{name,arguments:args||{}})}catch(e){if(e.message.includes('upstream_session_lost')){this.client=null;this.owned=false;this.status='stopped';this.log.write('warn','session_lost',{worker:this.spec.name})}throw e}}
+  try{
+   const result=await c.request('tools/call',{name,arguments:args||{}});
+   // Playwright --shared-browser-context caches a context even after Edge crashes.
+   // Reset only the browser worker on this precise failure. Do not repeat actions
+   // that may have side effects (navigation, clicks, typing, etc.).
+   const closed=this.spec.name==='browser'&&result?.isError===true&&
+    result.content?.some(part=>part.type==='text'&&
+      /browserContext\.newPage: Target page, context or browser has been closed/.test(part.text||''));
+   if(!closed)return result;
+   this.log.write('warn','browser_context_closed_recovery',{worker:'browser'});
+   await this.stop();
+   const safeRetry=(name==='browser_snapshot')||(name==='browser_tabs'&&args?.action==='list');
+   if(!safeRetry)return result;
+   this.log.write('info','browser_readonly_retry',{tool:name});
+   const fresh=await this.ensure();
+   return await fresh.request('tools/call',{name,arguments:args||{}});
+  }catch(e){if(e.message.includes('upstream_session_lost')){this.client=null;this.owned=false;this.status='stopped';this.log.write('warn','session_lost',{worker:this.spec.name})}throw e}
+ }
  async list(){if(this.spec.transport==='stdio')return (await this.ensure()).list();const c=await this.ensure();const result=await c.request('tools/list',{});this.tools=result.tools||[];return this.tools}
  async stop(){if(this.spec.transport==='stdio'){const client=this.client;this.client=null;this.child=null;this.owned=false;this.status='stopped';await client?.stop();return;}this.client=null;this.owned=false;const child=this.child;if(!child){this.status='stopped';return}this.stopping=true;this.status='stopping';
  await stopWorker(child)
