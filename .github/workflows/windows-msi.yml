@@ -1,6 +1,8 @@
 name: Windows MSI candidate
 on:
   workflow_dispatch:
+  push:
+    branches: [fix/client-enrollment-claim-ack]
 permissions:
   contents: read
 jobs:
