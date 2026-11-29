@@ -17,3 +17,17 @@ test('bridge watch only repairs configured HomeMCP Windows bridge',()=>{
  assert.match(script,/Get-NetTCPConnection/);
  assert.doesNotMatch(script,/Register-ScheduledTask|wsl\.exe|Restart-Computer/);
 });
+
+test('FRP diagnostics distinguish bridge-running from publicly reachable and log transitions',()=>{
+ const code=fs.readFileSync('native/Manager/Program.cs','utf8');
+ assert.match(code,/ProbeFrpEndpoint\(\)/);
+ assert.match(code,/frpRemoteState=state/);
+ assert.match(code,/frpLastCheck=DateTimeOffset.UtcNow/);
+ assert.match(code,/frpLastError=error/);
+ assert.match(code,/if\(signature!=frpLastLogged\)/);
+ assert.match(code,/frp_endpoint_state=/);
+ assert.match(code,/response.IsSuccessStatusCode\?"reachable":"http_"/);
+ assert.match(code,/FrpTunnel.Status\(\)/);
+ assert.match(code,/frp_bridge_started/);
+ assert.match(code,/frp_bridge_stopping/);
+});

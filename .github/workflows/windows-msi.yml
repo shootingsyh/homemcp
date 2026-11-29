@@ -40,19 +40,38 @@ jobs:
             Remove-Item Env:HOMEMCP_UI_SMOKE -ErrorAction SilentlyContinue
             Remove-Item Env:HOMEMCP_UI_SMOKE_MARKER -ErrorAction SilentlyContinue
           }
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25.x'
       - name: Build private runtime payload
         shell: pwsh
         run: .\packaging\build-payload.ps1
+      - name: Build FRP bridge DLL (pinned FRP v0.68.0)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          New-Item -ItemType Directory -Force .\build\frp-native | Out-Null
+          Copy-Item .\native\frp-bridge\main.go .\build\frp-native\main.go
+          Push-Location .\build\frp-native
+          try {
+            go mod init homemcp-frp-bridge
+            go get github.com/fatedier/frp@v0.68.0
+            go mod tidy
+            go build -buildmode=c-shared -o ..\payload\runtime\homemcp-frp.dll .
+            if ($LASTEXITCODE -ne 0) { throw 'FRP bridge build failed' }
+          } finally { Pop-Location }
+          if (!(Test-Path .\build\payload\runtime\homemcp-frp.dll)) { throw 'FRP DLL missing' }
+          & .\packaging\generate-wix.ps1 -Payload .\build\payload -Output .\build\HomeMCP.generated.wxs
       - name: Compile MSI (WiX 6)
         shell: pwsh
         run: |
           dotnet tool install --tool-path .\build\tools wix --version 6.0.2
-          & .\build\tools\wix.exe build .\build\HomeMCP.generated.wxs -arch x64 -o .\dist\HomeMCP-0.1.22-x64.msi
+          & .\build\tools\wix.exe build .\build\HomeMCP.generated.wxs -arch x64 -o .\dist\HomeMCP-0.1.35-x64.msi
           if ($LASTEXITCODE -ne 0) { throw 'wix build failed' }
       - name: Test silent MSI installation
         shell: pwsh
         run: |
-          $msi=(Resolve-Path .\dist\HomeMCP-0.1.22-x64.msi).Path
+          $msi=(Resolve-Path .\dist\HomeMCP-0.1.35-x64.msi).Path
           $p=Start-Process msiexec.exe -ArgumentList @('/i', ('"'+$msi+'"'), '/qn','/norestart','/l*v',"$env:TEMP\homemcp-msi.log") -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content "$env:TEMP\homemcp-msi.log" -Tail 80; throw "MSI install failed $($p.ExitCode)" }
           & "$env:LOCALAPPDATA\HomeMCP\app\runtime\node.exe" --version

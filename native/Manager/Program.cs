@@ -31,6 +31,12 @@ sealed partial class TrayContext : ApplicationContext {
  Process? host;
  Process? oracleGateway;
  bool oracleTunnelStarted=false;
+ string frpRemoteState="not_checked";
+ string frpLastError="";
+ DateTimeOffset frpLastCheck=DateTimeOffset.MinValue;
+ string frpLastLogged="";
+ readonly HttpClient frpProbeHttp=new(new HttpClientHandler { AllowAutoRedirect=false, UseProxy=false }) { Timeout=TimeSpan.FromSeconds(8) };
+
  readonly IProcessSupervisor supervisor=new WindowsJobProcessSupervisor();
  CancellationTokenSource cancel=new();
  Form? settings;
@@ -142,7 +148,10 @@ sealed partial class TrayContext : ApplicationContext {
   lines.Add("Desktop worker: "+(File.Exists(Path.Combine(app,"workers","windows-mcp","python.exe"))?"Installed":"MISSING"));
   lines.Add("Host configuration: "+(File.Exists(ConfigPath)?"Created":"Not created (generated on start)"));
   lines.Add("Network: "+(ReadState()["remoteEnabled"]?.GetValue<bool>()==true?"Remote requested":"Local only (safe default)"));
-  lines.Add("Oracle tunnel: "+(oracleTunnelStarted?FrpTunnel.Status():"Not configured / stopped"));
+  lines.Add("FRP bridge: "+(oracleTunnelStarted?FrpTunnel.Status():"stopped"));
+  lines.Add("FRP public endpoint: "+frpRemoteState);
+  if(frpLastCheck!=DateTimeOffset.MinValue)lines.Add("FRP checked UTC: "+frpLastCheck.ToString("u"));
+  if(!String.IsNullOrEmpty(frpLastError))lines.Add("FRP last error: "+frpLastError);
   lines.Add("Host health: "+LastHealth);
   return string.Join(Environment.NewLine,lines);
  }
@@ -171,8 +180,42 @@ sealed partial class TrayContext : ApplicationContext {
    }
   }catch(Exception ex){result="Unavailable ("+ex.GetType().Name+")";}
   LastHealth=result;
+  await ProbeFrpEndpoint();
   if(statusLabel is {IsDisposed:false}) RefreshStatus();
   if(componentsLabel is {IsDisposed:false})componentsLabel.Text=ComponentReport();
+ }
+ // External HTTPS is an end-to-end indication, not a substitute for FRP login telemetry.
+ // Never label the DLL's "running" state as "connected": it only means Run() was started.
+ async Task ProbeFrpEndpoint(){
+  var state="stopped";
+  var error="";
+  if(oracleTunnelStarted){
+   try{
+    var bridge=FrpTunnel.Status();
+    if(bridge!="running"){state="bridge_"+bridge;}
+    else {
+     var config=JsonNode.Parse(await File.ReadAllTextAsync(ConfigPath)) as JsonObject;
+     var origin=config?["publicUrl"]?.GetValue<string>();
+     if(String.IsNullOrEmpty(origin)||!Uri.TryCreate(origin,UriKind.Absolute,out var uri)||uri.Scheme!="https"){
+      state="invalid_endpoint";
+     }else{
+      try{
+       using var response=await frpProbeHttp.GetAsync(new Uri(uri,"/health"));
+       state=response.IsSuccessStatusCode?"reachable":"http_"+(int)response.StatusCode;
+      }catch(HttpRequestException ex){state="unreachable";error=ex.InnerException?.GetType().Name??ex.GetType().Name;}
+       catch(TaskCanceledException){state="timeout";error="HTTPS probe timeout";}
+      }
+    }
+   }catch(Exception ex){state="probe_failed";error=ex.GetType().Name;}
+  }
+  frpRemoteState=state;
+  frpLastCheck=DateTimeOffset.UtcNow;
+  frpLastError=error;
+  var signature=state+"|"+error;
+  if(signature!=frpLastLogged){
+   frpLastLogged=signature;
+   LogRecovery("frp_endpoint_state="+state+(error.Length>0?" error="+error:""));
+  }
  }
  async Task MonitorCycle(){
   if(monitoring)return;
@@ -377,14 +420,16 @@ sealed partial class TrayContext : ApplicationContext {
    if(reader.ExitCode!=0||string.IsNullOrWhiteSpace(config))throw new InvalidOperationException("Oracle tunnel config invalid");
    FrpTunnel.Start(config);
    oracleTunnelStarted=true;
+   frpLastLogged="";
+   LogRecovery("frp_bridge_started");
    var gateway=new ProcessStartInfo(node){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=app};
    gateway.ArgumentList.Add(Path.Combine(app,"scripts","oracle-run.mjs"));
    gateway.ArgumentList.Add("gateway");
    oracleGateway=supervisor.Start(gateway);
-  }catch(Exception ex){LogRecovery("oracle_tunnel_start_failed:"+ex.GetType().Name);StopOracleTunnel();}
+  }catch(Exception ex){LogRecovery("oracle_tunnel_start_failed:"+ex.GetType().Name);frpLastError=ex.GetType().Name;StopOracleTunnel();}
  }
  void StopOracleTunnel(){
-  if(oracleTunnelStarted){try{FrpTunnel.Stop();}catch(Exception ex){LogRecovery("oracle_tunnel_stop_failed:"+ex.GetType().Name);}oracleTunnelStarted=false;}
+  if(oracleTunnelStarted){LogRecovery("frp_bridge_stopping");try{FrpTunnel.Stop();}catch(Exception ex){LogRecovery("oracle_tunnel_stop_failed:"+ex.GetType().Name);}oracleTunnelStarted=false;}
   if(oracleGateway!=null){try{if(!oracleGateway.HasExited)oracleGateway.Kill(entireProcessTree:true);}catch{}oracleGateway.Dispose();oracleGateway=null;}
  }
  void Stop(){
