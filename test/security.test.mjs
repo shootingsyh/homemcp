@@ -25,11 +25,12 @@ test('idempotency key binds exact parameters',()=>{
  cleanup(db,dir);
 });
 test('denial and expiry fail closed',async()=>{
- const dir=temp(),db=new ApprovalStore(dir,{timeoutMs:10});
+ const dir=temp(),db=new ApprovalStore(dir,{timeoutMs:10000});
  const a=db.create('browser_navigate',{url:'https://one.example'},'Go one');
  assert.equal(db.complete(a.id,'rejected'),'rejected');assert.equal(db.claim(a.id,a.arguments_hash),null);
+ db.timeoutMs=50;
  const b=db.create('browser_navigate',{url:'https://two.example'},'Go two');
- await new Promise(resolve=>setTimeout(resolve,25));
+ await new Promise(resolve=>setTimeout(resolve,110));
  assert.equal(db.get(b.id).status,'expired');assert.equal(db.complete(b.id,'approved'),false);
  cleanup(db,dir);
 });

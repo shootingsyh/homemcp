@@ -19,7 +19,7 @@ jobs:
       - name: Unit tests
         run: |
           npm install --no-audit --no-fund
-          npm test
+          node --test --test-concurrency=1 test/*.test.mjs
       - name: Compile Windows tray manager
         shell: pwsh
         run: dotnet build .\native\Manager\Manager.csproj -c Release
