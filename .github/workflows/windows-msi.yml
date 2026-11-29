@@ -63,7 +63,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'FRP bridge build failed' }
           } finally { Pop-Location }
           if (!(Test-Path .\build\payload\runtime\homemcp-frp.dll)) { throw 'FRP DLL missing' }
-          & .\packaging\generate-wix.ps1 -Payload .\build\payload -Output .\build\HomeMCP.generated.wxs
+          & .\packaging\generate-wix.ps1 -Payload (Resolve-Path .\build\payload).Path -Output (Join-Path (Get-Location) 'build\HomeMCP.generated.wxs')
       - name: Compile MSI (WiX 6)
         shell: pwsh
         run: |
