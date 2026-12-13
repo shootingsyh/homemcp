@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import tempfile
+import shutil
 import time
 import unittest
 from windows_mcp.powershell.service import PowerShellExecutor
@@ -12,7 +13,10 @@ class PowerShellCaptureTests(unittest.TestCase):
         self.assertEqual(code,0); self.assertIn('CAPTURE_OK',result)
     def test_detached_child_does_not_hold_tool_response(self):
         import sys
-        with tempfile.TemporaryDirectory() as temp:
+        # Windows can keep redirected child files open briefly after the
+        # child writes its final output. Clean up after handles are released.
+        temp=tempfile.mkdtemp(prefix='homemcp-shell-capture-')
+        try:
             root=Path(temp)
             child=root/'child.py'
             child.write_text('import time\ntime.sleep(8)\nprint("CHILD_DONE",flush=True)\n')
@@ -29,6 +33,14 @@ class PowerShellCaptureTests(unittest.TestCase):
                 if out.exists() and 'CHILD_DONE' in out.read_text(errors='replace'):break
                 time.sleep(.25)
             self.assertIn('CHILD_DONE',out.read_text(errors='replace'))
+        finally:
+            for attempt in range(30):
+                try:
+                    shutil.rmtree(temp)
+                    break
+                except PermissionError:
+                    if attempt == 29: raise
+                    time.sleep(.2)
     def test_foreground_timeout_is_preserved(self):
         started=time.monotonic()
         result,code=PowerShellExecutor.execute_command('Start-Sleep -Seconds 8',1)
