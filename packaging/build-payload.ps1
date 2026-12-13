@@ -67,6 +67,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Windows-MCP indicator/GDI regression failed' }
 
 & (Join-Path $worker 'python.exe') (Join-Path $root 'scripts\patch-windows-powershell.py') (Join-Path $worker 'site-packages')
 if ($LASTEXITCODE -ne 0) { throw 'Windows-MCP background command capture patch failed' }
+
+& (Join-Path $worker 'python.exe') (Join-Path $root 'scripts\patch-windows-control-gate.py') (Join-Path $worker 'site-packages')
+if ($LASTEXITCODE -ne 0) { throw 'Windows-MCP control gate patch failed' }
+& (Join-Path $worker 'python.exe') (Join-Path $root 'test\test_windows_control_gate.py')
+if ($LASTEXITCODE -ne 0) { throw 'Windows-MCP GUI gate regression failed' }
 & (Join-Path $worker 'python.exe') (Join-Path $root 'test\test_windows_powershell_capture.py')
 if ($LASTEXITCODE -ne 0) { throw 'Windows-MCP background command regression failed' }
 
